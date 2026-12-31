@@ -19,7 +19,7 @@ const EVENT_STYLES = {
     color: 0xef4444, // red
   },
   "file.infected": {
-    title: "⚠️│Infected File Detected ⚠️",
+    title: "⚠️ Infected File Detected ⚠️",
     color: 0xf97316, // orange
     description: "<a:h_bruhhh:1579175615683235900> Malware was detected in this file. <a:h_bruhhh:1579175615683235900>",
   },
