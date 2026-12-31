@@ -1,14 +1,34 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const EVENT_COLORS = {
-  "file.uploaded": 0x3b82f6, // blue
-  "file.stored": 0x22c55e, // green
-  "file.deleted": 0xef4444, // red
-  "file.infected": 0xf97316, // orange
+const EVENT_STYLES = {
+  "file.uploaded": {
+    title: "📤│File Uploaded",
+    color: 0x3b82f6, // blue
+  },
+  "file.stored": {
+    title: "✅│File Stored",
+    color: 0x22c55e, // green
+  },
+  "file.info_updated": {
+    title: "🔄│File Info Updated",
+    color: 0x06b6d4, // cyan
+  },
+  "file.deleted": {
+    title: "🗑️│File Deleted",
+    color: 0xef4444, // red
+  },
+  "file.infected": {
+    title: "⚠️│Infected File Detected ⚠️",
+    color: 0xf97316, // orange
+    description: "<a:h_bruhhh:1579175615683235900> Malware was detected in this file. <a:h_bruhhh:1579175615683235900>",
+  },
 };
 
-const DEFAULT_COLOR = 0x3b82f6;
+const DEFAULT_EVENT_STYLE = {
+  title: "📁│File Event",
+  color: 0x64748b, // slate
+};
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -114,14 +134,60 @@ function resolveCdnUrl(data) {
   return null;
 }
 
-function resolveTimestamp(data) {
-  if (typeof data.datetime_uploaded === "string") {
-    const parsed = Date.parse(data.datetime_uploaded);
-    if (!Number.isNaN(parsed)) {
-      return new Date(parsed).toISOString();
+function resolveTimestamp(data, event) {
+  const candidates = [];
+  if (event === "file.deleted") {
+    candidates.push(data.datetime_removed);
+  } else if (event === "file.stored") {
+    candidates.push(data.datetime_stored);
+  }
+  candidates.push(data.datetime_uploaded);
+
+  for (const candidate of candidates) {
+    if (typeof candidate === "string") {
+      const parsed = Date.parse(candidate);
+      if (!Number.isNaN(parsed)) {
+        return new Date(parsed).toISOString();
+      }
     }
   }
   return new Date().toISOString();
+}
+
+function resolveThumbnailUrl(data, cdnUrl, mimeType, event) {
+  if (!cdnUrl || event === "file.deleted" || event === "file.infected") {
+    return null;
+  }
+
+  const isImage =
+    data.is_image === true || mimeType.toLowerCase().startsWith("image/");
+  if (isImage) {
+    return cdnUrl;
+  }
+
+  const videoInfo = data.content_info?.video;
+  if (videoInfo && typeof videoInfo === "object") {
+    try {
+      const parsed = new URL(cdnUrl);
+      const rawUuid =
+        typeof data.uuid === "string" && data.uuid.trim().length > 0
+          ? data.uuid.trim()
+          : parsed.pathname.split("/").filter(Boolean)[0];
+
+      if (rawUuid) {
+        const duration = videoInfo.duration;
+        const timestamp =
+          typeof duration === "number" && Number.isFinite(duration) && duration >= 2000
+            ? "1s"
+            : "0s";
+        return `${parsed.origin}/${encodeURIComponent(rawUuid)}/videoframe/${timestamp}/-/resize/600x/-/format/jpeg/thumb.jpg`;
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
 }
 
 function buildDiscordPayload(payload) {
@@ -129,6 +195,7 @@ function buildDiscordPayload(payload) {
   const data = payload.data && typeof payload.data === "object" ? payload.data : {};
 
   const event = typeof hook.event === "string" && hook.event ? hook.event : "unknown";
+  const style = EVENT_STYLES[event] ?? DEFAULT_EVENT_STYLE;
   const fileName =
     (typeof data.original_filename === "string" && data.original_filename) ||
     (typeof data.uuid === "string" && data.uuid) ||
@@ -139,37 +206,40 @@ function buildDiscordPayload(payload) {
     (typeof data.content_info?.mime?.mime === "string" && data.content_info.mime.mime) ||
     "Unknown";
   const cdnUrl = resolveCdnUrl(data);
-  const isImage =
-    data.is_image === true || mimeType.toLowerCase().startsWith("image/");
+  const thumbnailUrl = resolveThumbnailUrl(data, cdnUrl, mimeType, event);
 
   const fields = [
     { name: "File Name", value: truncate(fileName, 1024), inline: true },
     { name: "File Size", value: truncate(fileSize, 1024), inline: true },
     { name: "MIME Type", value: truncate(mimeType, 1024), inline: true },
-    { name: "Event", value: truncate(`\`${event}\``, 1024), inline: true },
   ];
 
   if (cdnUrl) {
     fields.push({
-      name: "CDN URL",
-      value: truncate(`[Open file](${cdnUrl})`, 1024),
+      name: "URL",
+      value: truncate(cdnUrl, 1024),
       inline: false,
     });
   }
 
   const embed = {
-    title: truncate(`Uploadcare: ${fileName}`, 256),
-    color: EVENT_COLORS[event] ?? DEFAULT_COLOR,
+    title: truncate(style.title, 256),
+    color: style.color,
     fields,
-    timestamp: resolveTimestamp(data),
+    footer: { text: "Event: " + truncate(event, 2048) },
+    timestamp: resolveTimestamp(data, event),
   };
 
-  if (cdnUrl) {
+  if (style.description) {
+    embed.description = style.description;
+  }
+
+  if (cdnUrl && event !== "file.deleted") {
     embed.url = cdnUrl;
-    if (isImage) {
-      // Use embed.thumbnail instead if you prefer a compact preview.
-      embed.image = { url: cdnUrl };
-    }
+  }
+
+  if (thumbnailUrl) {
+    embed.thumbnail = { url: thumbnailUrl };
   }
 
   return {
