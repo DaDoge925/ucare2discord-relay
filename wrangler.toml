@@ -1,0 +1,8 @@
+name = "uploadcare-discord-relay"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+
+# Do NOT add secrets here.
+# Set them using `npx wrangler secret put <NAME>` or in the Cloudflare Dashboard:
+#   - DISCORD_WEBHOOK_URL       (required)
+#   - UPLOADCARE_WEBHOOK_SECRET (optional)
